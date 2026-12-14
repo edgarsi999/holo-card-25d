@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Holo Card 2.5D Studio (Zero-Install Web Edition)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at center, #1a1528 0%, #090611 100%);
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 16px;
+      gap: 14px;
+    }
+    .stage-wrap {
+      position: relative;
+      width: min(380px, 92vw);
+      aspect-ratio: 9 / 16;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #090611;
+    }
+    canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+    .controls { width: min(380px, 92vw); display: flex; flex-direction: column; gap: 8px; }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button, .file-label {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: center;
+      transition: background 0.15s, transform 0.1s;
+    }
+    button:hover, .file-label:hover { background: rgba(255, 255, 255, 0.16); }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: linear-gradient(135deg, #ff7b29, #e63946); border: none; }
+    .btn-primary:hover { filter: brightness(1.08); background: linear-gradient(135deg, #ff7b29, #e63946); }
+    input[type="file"] { display: none; }
+    .status { font-size: 12px; color: rgba(255, 255, 255, 0.72); text-align: center; min-height: 18px; }
+  </style>
+</head>
+<body>
+  <div class="stage-wrap">
+    <canvas id="stage" width="1440" height="2560"></canvas>
+  </div>
+
+  <div class="controls">
+    <label class="file-label" for="fileInput">
+      📂 导入 5 张拆层图（layer1~layer5，免跨域）
+    </label>
+    <input id="fileInput" type="file" accept="image/*" multiple />
+
+    <div class="btn-row">
+      <button id="toggleAutoBtn">🔄 自动演示：开</button>
+      <button id="resBtn">✨ 画质：2K QHD</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="gyroBtn">📱 开启陀螺仪</button>
+      <button id="recordBtn" class="btn-primary">🎬 录制 10 秒竖屏</button>
+    </div>
+    <div class="status" id="status">正在尝试加载示例拆层图...</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const statusEl = document.getElementById('status');
+    const fileInput = document.getElementById('fileInput');
+    const toggleAutoBtn = document.getElementById('toggleAutoBtn');
+    const resBtn = document.getElementById('resBtn');
+    const gyroBtn = document.getElementById('gyroBtn');
+    const recordBtn = document.getElementById('recordBtn');
+
+    let is2K = true;
+    let W = 1440, H = 2560;
+    let RES_SCALE = W / 1080;
+
+    // Default proportions matching 692x954 card silhouette inside 768x1024 bleed canvas
+    const SRC_W = 768, SRC_H = 1024;
+    let CARD_SCALE = 1.185 * RES_SCALE;
+    let CARD_W = Math.round(692 * CARD_SCALE);
+    let CARD_H = Math.round(954 * CARD_SCALE);
+    let LAYER_W = Math.round(SRC_W * CARD_SCALE);
+    let LAYER_H = Math.round(SRC_H * CARD_SCALE);
+    let CARD_R = Math.round(30 * CARD_SCALE);
+
+    function applyResolution(use2K) {
+      is2K = use2K;
+      W = use2K ? 1440 : 1080;
+      H = use2K ? 2560 : 1920;
+      canvas.width = W;
+      canvas.height = H;
+      RES_SCALE = W / 1080;
+      CARD_SCALE = 1.185 * RES_SCALE;
+      CARD_W = Math.round(692 * CARD_SCALE);
+      CARD_H = Math.round(954 * CARD_SCALE);
+      LAYER_W = Math.round(SRC_W * CARD_SCALE);
+      LAYER_H = Math.round(SRC_H * CARD_SCALE);
+      CARD_R = Math.round(30 * CARD_SCALE);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      resBtn.textContent = use2K ? '✨ 画质：2K QHD' : '✨ 画质：1080p HD';
+    }
+    applyResolution(true);
+
+    const layers = [null, null, null, null, null];
+    const demoCandidates = [
+      ['../examples/demo_layers/hd_layers/web/layer1.jpg', '../examples/demo_layers/layer1.jpg'],
+      ['../examples/demo_layers/hd_layers/web/layer2.png', '../examples/demo_layers/layer2.png'],
+      ['../examples/demo_layers/hd_layers/web/layer3.png', '../examples/demo_layers/layer3.png'],
+      ['../examples/demo_layers/hd_layers/web/layer4.png', '../examples/demo_layers/layer4.png'],
+      ['../examples/demo_layers/hd_layers/web/layer5.png', '../examples/demo_layers/layer5.png']
+    ];
+
+    const layerConfig = [
+      { moveX: -50, moveY: -36, scale: 1.10 },
+      { moveX: -30, moveY: -22, scale: 1.06 },
+      { moveX:  -4, moveY:  -3, scale: 1.02 },
+      { moveX:  18, moveY:  14, scale: 1.04 },
+      { moveX:   0, moveY:   0, scale: 1.00 }
+    ];
+
+    const embers = Array.from({ length: 40 }, (_, i) => {
+      const seed = (i * 9301 + 49297) % 233280;
+      const r1 = seed / 233280;
+      const r2 = ((seed * 37 + 12345) % 233280) / 233280;
+      const r3 = ((seed * 73 + 54321) % 233280) / 233280;
+      return { x0: r1, y0: r2, size: 1.8 + r3 * 4.0, phase: r1 * Math.PI * 2, driftX: 18 + r2 * 36, speedCycles: r3 > 0.5 ? 2 : 1, alpha: 0.16 + r3 * 0.34 };
+    });
+
+    let autoDemo = true, isRecording = false, recordStartTime = 0;
+    let targetX = 0, targetY = 0, curX = 0, curY = 0;
+
+    function loadWithFallback(idx, urls, done) {
+      let k = 0;
+      const next = () => {
+        if (k >= urls.length) return done(false);
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => { layers[idx] = img; done(true); };
+        img.onerror = () => { k++; next(); };
+        img.src = urls[k];
+      };
+      next();
+    }
+
+    (function tryLoadDemo() {
+      let loaded = 0;
+      demoCandidates.forEach((urls, idx) => {
+        loadWithFallback(idx, urls, (ok) => {
+          if (ok) {
+            loaded++;
+            statusEl.textContent = `已加载 ${loaded}/5 张示例图层（点击上方可换自己的图）`;
+          } else if (loaded === 0) {
+            statusEl.textContent = '直接打开本地文件时，请点击上方按钮一次选中 5 张拆层图导入';
+          }
+        });
+      });
+    })();
+
+    fileInput.addEventListener('change', (e) => {
+      const files = Array.from(e.target.files).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      if (!files.length) return;
+      let count = 0;
+      files.slice(0, 5).forEach((file, idx) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            layers[idx] = img;
+            count++;
+            statusEl.textContent = `已导入 ${count}/${Math.min(files.length, 5)} 张图层（${img.naturalWidth}×${img.naturalHeight}），可开始录制`;
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    });
+
+    function handlePointer(clientX, clientY) {
+      if (isRecording) return;
+      autoDemo = false;
+      toggleAutoBtn.textContent = '🔄 自动演示：关';
+      const rect = canvas.getBoundingClientRect();
+      targetX = Math.max(-1, Math.min(1, ((clientX - rect.left) / rect.width - 0.5) * 2));
+      targetY = Math.max(-1, Math.min(1, ((clientY - rect.top) / rect.height - 0.5) * 2));
+    }
+
+    canvas.addEventListener('mousemove', (e) => handlePointer(e.clientX, e.clientY));
+    canvas.addEventListener('touchmove', (e) => { if (e.touches[0]) handlePointer(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+    canvas.addEventListener('mouseleave', () => { targetX = 0; targetY = 0; });
+    toggleAutoBtn.addEventListener('click', () => { autoDemo = !autoDemo; toggleAutoBtn.textContent = autoDemo ? '🔄 自动演示：开' : '🔄 自动演示：关'; });
+    resBtn.addEventListener('click', () => { if (!isRecording) { applyResolution(!is2K); statusEl.textContent = `已切换至 ${W}×${H} 渲染分辨率`; } });
+
+    gyroBtn.addEventListener('click', async () => {
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const res = await DeviceOrientationEvent.requestPermission();
+          if (res !== 'granted') return (statusEl.textContent = '未获得陀螺仪权限');
+        } catch { return (statusEl.textContent = '陀螺仪请求失败'); }
+      }
+      autoDemo = false;
+      toggleAutoBtn.textContent = '🔄 自动演示：关';
+      window.addEventListener('deviceorientation', (e) => {
+        if (isRecording || e.gamma === null || e.beta === null) return;
+        targetX = Math.max(-1, Math.min(1, e.gamma / 22));
+        targetY = Math.max(-1, Math.min(1, (e.beta - 45) / 22));
+      });
+      statusEl.textContent = '陀螺仪已开启，倾斜手机查看视差';
+    });
+
+    function roundedRectPath(x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+
+    function renderFrame(tSec) {
+      const u = (tSec % 10) / 10, twoPi = Math.PI * 2, rs = RES_SCALE;
+      const floatY = Math.sin(twoPi * u * 2) * 10 * rs;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      const bg = ctx.createRadialGradient(W / 2 + curX * 90 * rs, H / 2 + curY * 70 * rs, 90 * rs, W / 2, H / 2, 1180 * rs);
+      bg.addColorStop(0, '#2a1b3d'); bg.addColorStop(0.45, '#140d21'); bg.addColorStop(1, '#07040d');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      const rim = ctx.createRadialGradient(W / 2 - curX * 140 * rs, H / 2 - 40 * rs - curY * 100 * rs, 40 * rs, W / 2, H / 2, 680 * rs);
+      rim.addColorStop(0, 'rgba(255, 130, 50, 0.20)'); rim.addColorStop(0.6, 'rgba(130, 60, 220, 0.08)'); rim.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = rim; ctx.fillRect(0, 0, W, H);
+
+      ctx.save();
+      for (const p of embers) {
+        const py = ((p.y0 - u * p.speedCycles) % 1 + 1) % 1 * H;
+        const px = p.x0 * W + Math.sin(twoPi * u * 2 + p.phase) * p.driftX * rs;
+        const flicker = 0.55 + 0.45 * Math.sin(twoPi * u * 4 + p.phase);
+        const rad = p.size * 2.2 * rs;
+        const g = ctx.createRadialGradient(px, py, 0, px, py, rad);
+        g.addColorStop(0, `rgba(255, 220, 140, ${p.alpha * flicker})`); g.addColorStop(1, 'rgba(255, 120, 30, 0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(px, py, rad, 0, twoPi); ctx.fill();
+      }
+      ctx.restore();
+
+      ctx.save();
+      ctx.translate(W / 2, H / 2 + floatY);
+      ctx.transform(1 - Math.abs(curX) * 0.068, -curX * 0.048, curY * 0.038, 1 - Math.abs(curY) * 0.052, curX * 16 * rs, curY * 14 * rs);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.78)'; ctx.shadowBlur = 85 * rs;
+      ctx.shadowOffsetX = -curX * 48 * rs; ctx.shadowOffsetY = (38 - curY * 42) * rs;
+      roundedRectPath(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, CARD_R);
+      ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
+
+      for (let s = 8; s >= 1; s--) {
+        roundedRectPath(-CARD_W / 2 - curX * s * 1.15 * rs, -CARD_H / 2 + (-curY * s * 1.15 + s * 0.28) * rs, CARD_W, CARD_H, CARD_R);
+        ctx.fillStyle = s <= 2 ? '#ecc86c' : (s <= 5 ? '#a27a2e' : '#4a3513'); ctx.fill();
+      }
+
+      roundedRectPath(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H, CARD_R);
+      ctx.clip();
+
+      layers.forEach((img, idx) => {
+        if (!img) return;
+        const cfg = layerConfig[idx];
+        const dw = LAYER_W * cfg.scale, dh = LAYER_H * cfg.scale;
+        const ox = curX * cfg.moveX * rs, oy = curY * cfg.moveY * rs;
+        if (idx === 2) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(18, 8, 5, 0.45)'; ctx.shadowBlur = 22 * rs;
+          ctx.shadowOffsetX = -curX * 16 * rs; ctx.shadowOffsetY = (12 - curY * 12) * rs;
+          ctx.drawImage(img, -dw / 2 + ox, -dh / 2 + oy, dw, dh);
+          ctx.restore();
+        } else {
+          ctx.drawImage(img, -dw / 2 + ox, -dh / 2 + oy, dw, dh);
+        }
+      });
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'color-dodge';
+      const shiftX = curX * CARD_W * 0.92, shiftY = curY * CARD_H * 0.72;
+      const holo = ctx.createLinearGradient(-CARD_W * 0.9 + shiftX, -CARD_H * 0.8 + shiftY, CARD_W * 0.9 + shiftX, CARD_H * 0.8 + shiftY);
+      holo.addColorStop(0.00, 'rgba(255, 0, 80, 0)');
+      holo.addColorStop(0.24, 'rgba(255, 20, 140, 0.22)');
+      holo.addColorStop(0.38, 'rgba(255, 220, 40, 0.34)');
+      holo.addColorStop(0.50, 'rgba(40, 255, 180, 0.32)');
+      holo.addColorStop(0.62, 'rgba(30, 190, 255, 0.34)');
+      holo.addColorStop(0.75, 'rgba(155, 70, 255, 0.24)');
+      holo.addColorStop(1.00, 'rgba(255, 0, 80, 0)');
+      ctx.fillStyle = holo; ctx.globalAlpha = 0.28 + (Math.abs(curX) + Math.abs(curY)) * 0.20;
+      ctx.fillRect(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H); ctx.restore();
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'overlay';
+      const shine = ctx.createRadialGradient(curX * CARD_W * 0.50, curY * CARD_H * 0.48, 20 * rs, curX * CARD_W * 0.50, curY * CARD_H * 0.48, 580 * rs);
+      shine.addColorStop(0, 'rgba(255, 250, 235, 0.42)'); shine.addColorStop(0.45, 'rgba(255, 235, 200, 0.13)'); shine.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = shine; ctx.fillRect(-CARD_W / 2, -CARD_H / 2, CARD_W, CARD_H); ctx.restore();
+
+      ctx.save();
+      roundedRectPath(-CARD_W / 2 + 1.5 * rs, -CARD_H / 2 + 1.5 * rs, CARD_W - 3 * rs, CARD_H - 3 * rs, CARD_R - rs);
+      const borderGrad = ctx.createLinearGradient(-CARD_W / 2 + curX * 300 * rs, -CARD_H / 2 + curY * 300 * rs, CARD_W / 2 + curX * 300 * rs, CARD_H / 2 + curY * 300 * rs);
+      borderGrad.addColorStop(0, 'rgba(255, 245, 200, 0.55)'); borderGrad.addColorStop(0.5, 'rgba(255, 210, 120, 0.14)'); borderGrad.addColorStop(1, 'rgba(255, 240, 190, 0.45)');
+      ctx.strokeStyle = borderGrad; ctx.lineWidth = 2.8 * rs; ctx.stroke(); ctx.restore();
+
+      ctx.restore();
+    }
+
+    function render(now) {
+      let tSec = now / 1000;
+      if (isRecording) {
+        tSec = (now - recordStartTime) / 1000;
+        curX = Math.sin(tSec * Math.PI * 0.4) * 0.92;
+        curY = Math.sin(tSec * Math.PI * 0.8) * 0.62;
+      } else if (autoDemo) {
+        curX = Math.sin(tSec * Math.PI * 0.4) * 0.88;
+        curY = Math.sin(tSec * Math.PI * 0.8) * 0.58;
+      } else {
+        curX += (targetX - curX) * 0.12;
+        curY += (targetY - curY) * 0.12;
+      }
+      renderFrame(tSec);
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+
+    recordBtn.addEventListener('click', () => {
+      if (isRecording) return;
+      if (!layers.some(Boolean)) return (statusEl.textContent = '请先导入 5 张拆层图再录制');
+      const mimeType = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const recorder = new MediaRecorder(canvas.captureStream(60), { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: is2K ? 24_000_000 : 16_000_000 });
+      const chunks = [];
+      recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      recorder.onstop = () => {
+        isRecording = false; recordBtn.disabled = false; resBtn.disabled = false;
+        const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const tag = is2K ? '2k' : '1080p';
+        const url = URL.createObjectURL(new Blob(chunks, { type: mimeType || 'video/webm' }));
+        const a = document.createElement('a'); a.href = url; a.download = `holo-card-25d-${tag}.${ext}`; a.click();
+        URL.revokeObjectURL(url);
+        statusEl.textContent = `录制完成！已自动下载 holo-card-25d-${tag}.${ext}`;
+      };
+      isRecording = true; recordBtn.disabled = true; resBtn.disabled = true;
+      recordStartTime = performance.now(); recorder.start();
+      let left = 10;
+      statusEl.textContent = `正在录制 ${W}×${H} 竖屏视频... 剩余 ${left} 秒`;
+      const timer = setInterval(() => {
+        left--;
+        if (left > 0) statusEl.textContent = `正在录制 ${W}×${H} 竖屏视频... 剩余 ${left} 秒`;
+        else { clearInterval(timer); recorder.stop(); }
+      }, 1000);
+    });
+  </script>
+</body>
+</html>

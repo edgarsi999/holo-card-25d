@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+out/
+work/
+hd_layers/
+audio_takes/
+*.mp4
+*.webm
+*.flac
+*.wav
+*.zip
+*.log
+.DS_Store
+Thumbs.db
